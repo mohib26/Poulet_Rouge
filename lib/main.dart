@@ -46,6 +46,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int targetCost = 0;
   int totalCost = 0;
 
+  bool isSaving = false;
+
   @override
   void initState() {
     super.initState();
@@ -81,6 +83,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Validates and applies the daily spending limit.
   void setBudget() {
+    if (isSaving) return;
+
     final input = budgetController.text.trim();
 
     if (!RegExp(r'^\d{1,6}(\.\d{1,2})?$').hasMatch(input)) {
@@ -120,6 +124,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Opens the calendar for selecting an order date.
   Future<void> selectDate() async {
+    if (isSaving) return;
+
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
@@ -129,15 +135,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!mounted) return;
 
-    if (picked != null) {
+    if (picked != null && !isSaving) {
       setState(() {
         selectedDate = picked;
       });
     }
   }
 
-  // Selects or removes a food item while enforcing the budget.
+  // Selects or removes food items while enforcing the budget.
   void toggleFoodItem(Map<String, dynamic> item) {
+    if (isSaving) return;
+
     final id = item['id'] as int;
     final price = item['price'] as int;
 
@@ -163,6 +171,60 @@ class _HomeScreenState extends State<HomeScreen> {
       selectedItems[id] = item;
       totalCost += price;
     });
+  }
+
+  // Validates and saves the selected order into SQLite.
+  Future<void> saveOrder() async {
+    if (isSaving) return;
+
+    if (targetCost <= 0) {
+      showMessage('Please set your daily budget first.');
+      return;
+    }
+
+    if (selectedItems.isEmpty) {
+      showMessage('Please select at least one food item.');
+      return;
+    }
+
+    if (totalCost > targetCost) {
+      showMessage('Order exceeds the target cost.');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      isSaving = true;
+    });
+
+    try {
+      final saved = await DatabaseHelper.instance.saveOrderPlan(
+        orderDate: formatDate(selectedDate),
+        targetCost: targetCost,
+        items: selectedItems.values.toList(),
+      );
+
+      if (!mounted) return;
+
+      if (saved) {
+        showMessage('Order plan saved successfully!');
+      } else {
+        showMessage(
+          'An order plan already exists for this date.',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      showMessage('Failed to save order: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          isSaving = false;
+        });
+      }
+    }
   }
 
   // Returns an icon for each food category.
@@ -199,6 +261,34 @@ class _HomeScreenState extends State<HomeScreen> {
         centerTitle: true,
       ),
 
+      // Saves the current order plan.
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: SizedBox(
+            height: 50,
+            child: ElevatedButton.icon(
+              onPressed: isSaving ? null : saveOrder,
+              icon: const Icon(Icons.save),
+              label: Text(
+                isSaving ? 'Saving...' : 'Save Order Plan',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD5232C),
+                foregroundColor: Colors.white,
+                textStyle: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+
       body: SafeArea(
         child: Column(
           children: [
@@ -228,6 +318,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: TextField(
                       controller: budgetController,
+                      enabled: !isSaving,
                       keyboardType:
                       const TextInputType.numberWithOptions(
                         decimal: true,
@@ -243,10 +334,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 10),
 
                   ElevatedButton(
-                    onPressed: setBudget,
+                    onPressed: isSaving ? null : setBudget,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                      const Color(0xFFD5232C),
+                      backgroundColor: const Color(0xFFD5232C),
                       foregroundColor: Colors.white,
                     ),
                     child: const Text('Set'),
@@ -270,7 +360,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: const Text('Order Date'),
                   subtitle: Text(formatDate(selectedDate)),
                   trailing: const Icon(Icons.edit_calendar),
-                  onTap: selectDate,
+                  onTap: isSaving ? null : selectDate,
                 ),
               ),
             ),
@@ -412,7 +502,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? const Color(0xFFFFE5E5)
                             : Colors.white,
                         child: ListTile(
-                          onTap: () => toggleFoodItem(item),
+                          onTap: isSaving
+                              ? null
+                              : () => toggleFoodItem(item),
 
                           leading: CircleAvatar(
                             backgroundColor:
@@ -439,9 +531,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
                           trailing: Checkbox(
                             value: isSelected,
-                            activeColor:
-                            const Color(0xFFD5232C),
-                            onChanged: (_) {
+                            activeColor: const Color(0xFFD5232C),
+                            onChanged: isSaving
+                                ? null
+                                : (_) {
                               toggleFoodItem(item);
                             },
                           ),

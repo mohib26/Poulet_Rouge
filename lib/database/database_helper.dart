@@ -67,7 +67,7 @@ class DatabaseHelper {
     await _seedFoodItems(db);
   }
 
-  // Inserts the initial menu items when the database is created.
+  // Inserts the initial 20 menu items.
   Future<void> _seedFoodItems(Database db) async {
     final items = [
       {'name': 'BBQ Chicken Bowl', 'price': 1499, 'category': 'Bowls'},
@@ -109,5 +109,61 @@ class DatabaseHelper {
       'food_items',
       orderBy: 'id ASC',
     );
+  }
+
+  // Saves an order plan and its selected food items.
+  Future<bool> saveOrderPlan({
+    required String orderDate,
+    required int targetCost,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    final db = await database;
+
+    final totalCost = items.fold<int>(
+      0,
+          (sum, item) => sum + (item['price'] as int),
+    );
+
+    if (items.isEmpty ||
+        targetCost <= 0 ||
+        totalCost > targetCost) {
+      throw ArgumentError('Invalid order plan.');
+    }
+
+    return await db.transaction((txn) async {
+      final existing = await txn.query(
+        'order_plans',
+        where: 'order_date = ?',
+        whereArgs: [orderDate],
+      );
+
+      // Prevents duplicate order plans for the same date.
+      if (existing.isNotEmpty) {
+        return false;
+      }
+
+      final orderId = await txn.insert(
+        'order_plans',
+        {
+          'order_date': orderDate,
+          'target_cost': targetCost,
+          'total_cost': totalCost,
+        },
+      );
+
+      for (final item in items) {
+        await txn.insert(
+          'order_items',
+          {
+            'order_id': orderId,
+            'food_name': item['name'],
+            'price': item['price'],
+            'quantity': 1,
+          },
+        );
+      }
+
+      return true;
+    });
   }
 }
