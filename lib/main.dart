@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import 'database/database_helper.dart';
+import 'order_history.dart';
 
 void main() {
   runApp(const MyApp());
@@ -126,7 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> selectDate() async {
     if (isSaving) return;
 
-    final DateTime? picked = await showDatePicker(
+    final picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
       firstDate: DateTime(2000),
@@ -142,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Selects or removes food items while enforcing the budget.
+  // Selects or removes food while enforcing the budget.
   void toggleFoodItem(Map<String, dynamic> item) {
     if (isSaving) return;
 
@@ -173,7 +174,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // Validates and saves the selected order into SQLite.
+  // Validates and saves the current order plan.
   Future<void> saveOrder() async {
     if (isSaving) return;
 
@@ -227,6 +228,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // Opens the order history screen.
+  void openOrderHistory() {
+    FocusScope.of(context).unfocus();
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const OrderHistoryScreen(),
+      ),
+    );
+  }
+
   // Returns an icon for each food category.
   IconData getCategoryIcon(String category) {
     switch (category) {
@@ -259,9 +272,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         centerTitle: true,
+
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Order History',
+            onPressed: isSaving ? null : openOrderHistory,
+          ),
+        ],
       ),
 
-      // Saves the current order plan.
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -290,7 +310,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
 
       body: SafeArea(
-        child: Column(
+        child: ListView(
+          padding: const EdgeInsets.all(12),
           children: [
             const SizedBox(height: 8),
 
@@ -301,249 +322,240 @@ class _HomeScreenState extends State<HomeScreen> {
               fit: BoxFit.contain,
             ),
 
-            const Text(
-              'Plan Your Order',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFFD5232C),
+            const Center(
+              child: Text(
+                'Plan Your Order',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFD5232C),
+                ),
               ),
             ),
+
+            const SizedBox(height: 12),
 
             // Daily budget input.
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: budgetController,
-                      enabled: !isSaving,
-                      keyboardType:
-                      const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Daily Target Cost',
-                        prefixText: '\$',
-                        border: OutlineInputBorder(),
-                      ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: budgetController,
+                    enabled: !isSaving,
+                    keyboardType:
+                    const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Daily Target Cost',
+                      prefixText: '\$',
+                      border: OutlineInputBorder(),
                     ),
                   ),
+                ),
 
-                  const SizedBox(width: 10),
+                const SizedBox(width: 10),
 
-                  ElevatedButton(
-                    onPressed: isSaving ? null : setBudget,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFD5232C),
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Set'),
+                ElevatedButton(
+                  onPressed: isSaving ? null : setBudget,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD5232C),
+                    foregroundColor: Colors.white,
                   ),
-                ],
-              ),
+                  child: const Text('Set'),
+                ),
+              ],
             ),
 
+            const SizedBox(height: 12),
+
             // Date selection.
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-              ),
-              child: Card(
-                color: Colors.white,
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.calendar_month,
-                    color: Color(0xFFD5232C),
-                  ),
-                  title: const Text('Order Date'),
-                  subtitle: Text(formatDate(selectedDate)),
-                  trailing: const Icon(Icons.edit_calendar),
-                  onTap: isSaving ? null : selectDate,
+            Card(
+              color: Colors.white,
+              child: ListTile(
+                leading: const Icon(
+                  Icons.calendar_month,
+                  color: Color(0xFFD5232C),
                 ),
+                title: const Text('Order Date'),
+                subtitle: Text(formatDate(selectedDate)),
+                trailing: const Icon(Icons.edit_calendar),
+                onTap: isSaving ? null : selectDate,
               ),
             ),
 
             const SizedBox(height: 6),
 
-            // Displays the current budget and selected total.
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-              ),
-              child: Card(
-                color: Colors.white,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Target Cost'),
-                          Text(formatPrice(targetCost)),
-                        ],
-                      ),
+            // Displays the budget and selected total.
+            Card(
+              color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment:
+                      MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Target Cost'),
+                        Text(formatPrice(targetCost)),
+                      ],
+                    ),
 
-                      const SizedBox(height: 6),
+                    const SizedBox(height: 6),
 
-                      Row(
-                        mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Total Cost'),
-                          Text(
-                            formatPrice(totalCost),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
+                    Row(
+                      mainAxisAlignment:
+                      MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total Cost'),
+                        Text(
+                          formatPrice(totalCost),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
+                    ),
 
-                      const Divider(),
+                    const Divider(),
 
-                      Row(
-                        mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Remaining Budget',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
+                    Row(
+                      mainAxisAlignment:
+                      MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Remaining Budget',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
                           ),
-                          Text(
-                            formatPrice(remainingBudget),
-                            style: const TextStyle(
-                              color: Colors.green,
-                              fontWeight: FontWeight.bold,
-                            ),
+                        ),
+                        Text(
+                          formatPrice(remainingBudget),
+                          style: const TextStyle(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
+                    ),
 
-                      const SizedBox(height: 8),
+                    const SizedBox(height: 8),
 
-                      LinearProgressIndicator(
-                        value: targetCost == 0
-                            ? 0.0
-                            : totalCost / targetCost,
-                        color: const Color(0xFFD5232C),
-                        backgroundColor: Colors.grey.shade200,
-                      ),
-                    ],
-                  ),
+                    LinearProgressIndicator(
+                      value: targetCost == 0
+                          ? 0.0
+                          : totalCost / targetCost,
+                      color: const Color(0xFFD5232C),
+                      backgroundColor: Colors.grey.shade200,
+                    ),
+                  ],
                 ),
               ),
             ),
 
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Row(
-                mainAxisAlignment:
-                MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Our Menu',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+            const SizedBox(height: 12),
+
+            Row(
+              mainAxisAlignment:
+              MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Our Menu',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
                   ),
-                  Text('${selectedItems.length} selected'),
-                ],
-              ),
+                ),
+                Text('${selectedItems.length} selected'),
+              ],
             ),
 
-            // Loads the food items from SQLite.
-            Expanded(
-              child: FutureBuilder<List<Map<String, dynamic>>>(
-                future: foodItems,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState ==
-                      ConnectionState.waiting) {
-                    return const Center(
+            const SizedBox(height: 8),
+
+            // Loads menu items from SQLite.
+            FutureBuilder<List<Map<String, dynamic>>>(
+              future: foodItems,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState ==
+                    ConnectionState.waiting) {
+                  return const Padding(
+                    padding: EdgeInsets.all(30),
+                    child: Center(
                       child: CircularProgressIndicator(),
-                    );
-                  }
-
-                  if (snapshot.hasError) {
-                    return Center(
-                      child: Text(
-                        'Database error: ${snapshot.error}',
-                      ),
-                    );
-                  }
-
-                  final items = snapshot.data ?? [];
-
-                  if (items.isEmpty) {
-                    return const Center(
-                      child: Text('No food items available.'),
-                    );
-                  }
-
-                  return ListView.builder(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
                     ),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) {
-                      final item = items[index];
+                  );
+                }
 
-                      final isSelected = selectedItems
-                          .containsKey(item['id']);
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text(
+                      'Database error: ${snapshot.error}',
+                    ),
+                  );
+                }
 
-                      return Card(
-                        color: isSelected
-                            ? const Color(0xFFFFE5E5)
-                            : Colors.white,
-                        child: ListTile(
-                          onTap: isSaving
-                              ? null
-                              : () => toggleFoodItem(item),
+                final items = snapshot.data ?? [];
 
-                          leading: CircleAvatar(
-                            backgroundColor:
-                            const Color(0xFFFFE5E5),
-                            child: Icon(
-                              getCategoryIcon(
-                                item['category'] as String,
-                              ),
-                              color: const Color(0xFFD5232C),
+                if (items.isEmpty) {
+                  return const Center(
+                    child: Text('No food items available.'),
+                  );
+                }
+
+                return Column(
+                  children: items.map((item) {
+                    final isSelected =
+                    selectedItems.containsKey(item['id']);
+
+                    return Card(
+                      color: isSelected
+                          ? const Color(0xFFFFE5E5)
+                          : Colors.white,
+
+                      child: ListTile(
+                        onTap: isSaving
+                            ? null
+                            : () => toggleFoodItem(item),
+
+                        leading: CircleAvatar(
+                          backgroundColor:
+                          const Color(0xFFFFE5E5),
+                          child: Icon(
+                            getCategoryIcon(
+                              item['category'] as String,
                             ),
-                          ),
-
-                          title: Text(
-                            item['name'] as String,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-
-                          subtitle: Text(
-                            '${item['category']} - '
-                                '${formatPrice(item['price'] as int)}',
-                          ),
-
-                          trailing: Checkbox(
-                            value: isSelected,
-                            activeColor: const Color(0xFFD5232C),
-                            onChanged: isSaving
-                                ? null
-                                : (_) {
-                              toggleFoodItem(item);
-                            },
+                            color: const Color(0xFFD5232C),
                           ),
                         ),
-                      );
-                    },
-                  );
-                },
-              ),
+
+                        title: Text(
+                          item['name'] as String,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+
+                        subtitle: Text(
+                          '${item['category']} - '
+                              '${formatPrice(item['price'] as int)}',
+                        ),
+
+                        trailing: Checkbox(
+                          value: isSelected,
+                          activeColor:
+                          const Color(0xFFD5232C),
+                          onChanged: isSaving
+                              ? null
+                              : (_) {
+                            toggleFoodItem(item);
+                          },
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
             ),
           ],
         ),

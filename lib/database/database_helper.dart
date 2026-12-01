@@ -9,7 +9,7 @@ class DatabaseHelper {
 
   DatabaseHelper._init();
 
-  // Opens the database or creates it if it does not exist.
+  // Opens the existing SQLite database.
   Future<Database> get database async {
     if (_database != null) return _database!;
 
@@ -31,7 +31,7 @@ class DatabaseHelper {
     );
   }
 
-  // Creates the database tables on the first launch.
+  // Creates the database tables on first launch.
   Future<void> _createDB(Database db, int version) async {
     await db.execute('''
       CREATE TABLE food_items (
@@ -67,7 +67,7 @@ class DatabaseHelper {
     await _seedFoodItems(db);
   }
 
-  // Inserts the initial 20 menu items.
+  // Inserts the initial 20 food items.
   Future<void> _seedFoodItems(Database db) async {
     final items = [
       {'name': 'BBQ Chicken Bowl', 'price': 1499, 'category': 'Bowls'},
@@ -111,7 +111,7 @@ class DatabaseHelper {
     );
   }
 
-  // Saves an order plan and its selected food items.
+  // Saves an order plan and its selected items.
   Future<bool> saveOrderPlan({
     required String orderDate,
     required int targetCost,
@@ -137,7 +137,6 @@ class DatabaseHelper {
         whereArgs: [orderDate],
       );
 
-      // Prevents duplicate order plans for the same date.
       if (existing.isNotEmpty) {
         return false;
       }
@@ -164,6 +163,40 @@ class DatabaseHelper {
       }
 
       return true;
+    });
+  }
+
+  // Retrieves all orders or searches for orders by date.
+  Future<List<Map<String, dynamic>>> getOrderPlans({
+    String? orderDate,
+  }) async {
+    final db = await database;
+
+    return await db.transaction((txn) async {
+      final plans = await txn.query(
+        'order_plans',
+        where: orderDate == null ? null : 'order_date = ?',
+        whereArgs: orderDate == null ? null : [orderDate],
+        orderBy: 'order_date DESC',
+      );
+
+      final List<Map<String, dynamic>> results = [];
+
+      for (final plan in plans) {
+        final items = await txn.query(
+          'order_items',
+          where: 'order_id = ?',
+          whereArgs: [plan['id']],
+          orderBy: 'id ASC',
+        );
+
+        results.add({
+          ...plan,
+          'items': items,
+        });
+      }
+
+      return results;
     });
   }
 }
