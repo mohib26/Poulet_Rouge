@@ -36,18 +36,136 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late Future<List<Map<String, dynamic>>> foodItems;
 
+  final TextEditingController budgetController =
+  TextEditingController();
+
+  final Map<int, Map<String, dynamic>> selectedItems = {};
+
+  DateTime selectedDate = DateTime.now();
+
+  int targetCost = 0;
+  int totalCost = 0;
+
   @override
   void initState() {
     super.initState();
     foodItems = DatabaseHelper.instance.getFoodItems();
   }
 
-  // Converts the stored price in cents into dollars.
+  @override
+  void dispose() {
+    budgetController.dispose();
+    super.dispose();
+  }
+
+  // Converts integer cents into a dollar amount.
   String formatPrice(int price) {
     return '\$${(price / 100).toStringAsFixed(2)}';
   }
 
-  // Returns an icon based on the food category.
+  // Formats the selected date.
+  String formatDate(DateTime date) {
+    return '${date.year}-'
+        '${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  // Displays feedback to the user.
+  void showMessage(String message) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  // Validates and applies the daily spending limit.
+  void setBudget() {
+    final input = budgetController.text.trim();
+
+    if (!RegExp(r'^\d{1,6}(\.\d{1,2})?$').hasMatch(input)) {
+      showMessage('Please enter a valid target cost.');
+      return;
+    }
+
+    final parts = input.split('.');
+    final dollars = int.parse(parts[0]);
+
+    final cents = parts.length == 2
+        ? int.parse(parts[1].padRight(2, '0'))
+        : 0;
+
+    final newBudget = dollars * 100 + cents;
+
+    if (newBudget <= 0) {
+      showMessage('Target cost must be greater than zero.');
+      return;
+    }
+
+    if (newBudget < totalCost) {
+      showMessage(
+        'Target cost cannot be less than the selected total.',
+      );
+      return;
+    }
+
+    setState(() {
+      targetCost = newBudget;
+    });
+
+    FocusScope.of(context).unfocus();
+
+    showMessage('Daily budget updated successfully.');
+  }
+
+  // Opens the calendar for selecting an order date.
+  Future<void> selectDate() async {
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+
+    if (!mounted) return;
+
+    if (picked != null) {
+      setState(() {
+        selectedDate = picked;
+      });
+    }
+  }
+
+  // Selects or removes a food item while enforcing the budget.
+  void toggleFoodItem(Map<String, dynamic> item) {
+    final id = item['id'] as int;
+    final price = item['price'] as int;
+
+    if (selectedItems.containsKey(id)) {
+      setState(() {
+        selectedItems.remove(id);
+        totalCost -= price;
+      });
+      return;
+    }
+
+    if (targetCost <= 0) {
+      showMessage('Please set your daily budget first.');
+      return;
+    }
+
+    if (totalCost + price > targetCost) {
+      showMessage('Cannot select item: target cost exceeded!');
+      return;
+    }
+
+    setState(() {
+      selectedItems[id] = item;
+      totalCost += price;
+    });
+  }
+
+  // Returns an icon for each food category.
   IconData getCategoryIcon(String category) {
     switch (category) {
       case 'Bowls':
@@ -65,6 +183,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final remainingBudget = targetCost - totalCost;
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.black,
@@ -78,113 +198,262 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         centerTitle: true,
       ),
-      body: Column(
-        children: [
-          const SizedBox(height: 16),
 
-          Image.asset(
-            'assets/poulet_rouge_logo.png',
-            width: 160,
-            height: 100,
-            fit: BoxFit.contain,
-          ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const SizedBox(height: 8),
 
-          const Text(
-            'Our Menu',
-            style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFFD5232C),
+            Image.asset(
+              'assets/poulet_rouge_logo.png',
+              width: 120,
+              height: 65,
+              fit: BoxFit.contain,
             ),
-          ),
 
-          const SizedBox(height: 5),
-
-          const Text(
-            'Food Ordering & Budget Planner',
-            style: TextStyle(
-              fontSize: 15,
-              color: Colors.grey,
+            const Text(
+              'Plan Your Order',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFFD5232C),
+              ),
             ),
-          ),
 
-          const SizedBox(height: 16),
-
-          Expanded(
-            child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: foodItems,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState ==
-                    ConnectionState.waiting) {
-                  return const Center(
-                    child: CircularProgressIndicator(),
-                  );
-                }
-
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                      'Database error: ${snapshot.error}',
+            // Daily budget input.
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: budgetController,
+                      keyboardType:
+                      const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Daily Target Cost',
+                        prefixText: '\$',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  );
-                }
-
-                final items = snapshot.data ?? [];
-
-                if (items.isEmpty) {
-                  return const Center(
-                    child: Text('No food items available.'),
-                  );
-                }
-
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
                   ),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) {
-                    final item = items[index];
 
-                    return Card(
-                      color: Colors.white,
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor:
-                          const Color(0xFFFFE5E5),
-                          child: Icon(
-                            getCategoryIcon(
-                              item['category'] as String,
+                  const SizedBox(width: 10),
+
+                  ElevatedButton(
+                    onPressed: setBudget,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor:
+                      const Color(0xFFD5232C),
+                      foregroundColor: Colors.white,
+                    ),
+                    child: const Text('Set'),
+                  ),
+                ],
+              ),
+            ),
+
+            // Date selection.
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+              ),
+              child: Card(
+                color: Colors.white,
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.calendar_month,
+                    color: Color(0xFFD5232C),
+                  ),
+                  title: const Text('Order Date'),
+                  subtitle: Text(formatDate(selectedDate)),
+                  trailing: const Icon(Icons.edit_calendar),
+                  onTap: selectDate,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 6),
+
+            // Displays the current budget and selected total.
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+              ),
+              child: Card(
+                color: Colors.white,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment:
+                        MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Target Cost'),
+                          Text(formatPrice(targetCost)),
+                        ],
+                      ),
+
+                      const SizedBox(height: 6),
+
+                      Row(
+                        mainAxisAlignment:
+                        MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Total Cost'),
+                          Text(
+                            formatPrice(totalCost),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
                             ),
-                            color: const Color(0xFFD5232C),
                           ),
-                        ),
-                        title: Text(
-                          item['name'] as String,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
+                        ],
+                      ),
+
+                      const Divider(),
+
+                      Row(
+                        mainAxisAlignment:
+                        MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Remaining Budget',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                        subtitle: Text(
-                          item['category'] as String,
-                        ),
-                        trailing: Text(
-                          formatPrice(item['price'] as int),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFD5232C),
+                          Text(
+                            formatPrice(remainingBudget),
+                            style: const TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 8),
+
+                      LinearProgressIndicator(
+                        value: targetCost == 0
+                            ? 0.0
+                            : totalCost / targetCost,
+                        color: const Color(0xFFD5232C),
+                        backgroundColor: Colors.grey.shade200,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                mainAxisAlignment:
+                MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Our Menu',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text('${selectedItems.length} selected'),
+                ],
+              ),
+            ),
+
+            // Loads the food items from SQLite.
+            Expanded(
+              child: FutureBuilder<List<Map<String, dynamic>>>(
+                future: foodItems,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState ==
+                      ConnectionState.waiting) {
+                    return const Center(
+                      child: CircularProgressIndicator(),
+                    );
+                  }
+
+                  if (snapshot.hasError) {
+                    return Center(
+                      child: Text(
+                        'Database error: ${snapshot.error}',
                       ),
                     );
-                  },
-                );
-              },
+                  }
+
+                  final items = snapshot.data ?? [];
+
+                  if (items.isEmpty) {
+                    return const Center(
+                      child: Text('No food items available.'),
+                    );
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                    ),
+                    itemCount: items.length,
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+
+                      final isSelected = selectedItems
+                          .containsKey(item['id']);
+
+                      return Card(
+                        color: isSelected
+                            ? const Color(0xFFFFE5E5)
+                            : Colors.white,
+                        child: ListTile(
+                          onTap: () => toggleFoodItem(item),
+
+                          leading: CircleAvatar(
+                            backgroundColor:
+                            const Color(0xFFFFE5E5),
+                            child: Icon(
+                              getCategoryIcon(
+                                item['category'] as String,
+                              ),
+                              color: const Color(0xFFD5232C),
+                            ),
+                          ),
+
+                          title: Text(
+                            item['name'] as String,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+
+                          subtitle: Text(
+                            '${item['category']} - '
+                                '${formatPrice(item['price'] as int)}',
+                          ),
+
+                          trailing: Checkbox(
+                            value: isSelected,
+                            activeColor:
+                            const Color(0xFFD5232C),
+                            onChanged: (_) {
+                              toggleFoodItem(item);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
