@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import 'database/database_helper.dart';
+import 'edit_order.dart';
 
 class OrderHistoryScreen extends StatefulWidget {
   const OrderHistoryScreen({super.key});
@@ -13,8 +14,8 @@ class OrderHistoryScreen extends StatefulWidget {
 class _OrderHistoryScreenState
     extends State<OrderHistoryScreen> {
   late Future<List<Map<String, dynamic>>> orders;
-
   DateTime? searchDate;
+  bool busy = false;
 
   @override
   void initState() {
@@ -22,20 +23,26 @@ class _OrderHistoryScreenState
     orders = DatabaseHelper.instance.getOrderPlans();
   }
 
-  // Converts prices from cents to dollars.
   String formatPrice(int price) {
     return '\$${(price / 100).toStringAsFixed(2)}';
   }
 
-  // Converts a date into the database date format.
   String formatDate(DateTime date) {
     return '${date.year}-'
         '${date.month.toString().padLeft(2, '0')}-'
         '${date.day.toString().padLeft(2, '0')}';
   }
 
-  // Allows the user to search for an order by date.
+  void showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  // Searches the database for a selected date.
   Future<void> searchByDate() async {
+    if (busy) return;
+
     final picked = await showDatePicker(
       context: context,
       initialDate: searchDate ?? DateTime.now(),
@@ -54,12 +61,113 @@ class _OrderHistoryScreenState
     });
   }
 
-  // Removes the date filter and displays all orders.
+  // Removes the search filter.
   void showAllOrders() {
     setState(() {
       searchDate = null;
       orders = DatabaseHelper.instance.getOrderPlans();
     });
+  }
+
+  // Refreshes orders using the current search filter.
+  void refreshOrders() {
+    setState(() {
+      orders = DatabaseHelper.instance.getOrderPlans(
+        orderDate: searchDate == null
+            ? null
+            : formatDate(searchDate!),
+      );
+    });
+  }
+
+  // Opens the order editing screen.
+  Future<void> editOrder(Map<String, dynamic> order) async {
+    if (busy) return;
+
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditOrderScreen(order: order),
+      ),
+    );
+
+    if (!mounted) return;
+
+    if (updated == true) {
+      showAllOrders();
+      showMessage('Order plan updated successfully!');
+    }
+  }
+
+  // Requests confirmation and deletes a saved order.
+  Future<void> deleteOrder(Map<String, dynamic> order) async {
+    if (busy) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Order Plan'),
+        content: Text(
+          'Delete the order for ${order['order_date']}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.red,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || confirmed != true) return;
+
+    setState(() => busy = true);
+
+    try {
+      await DatabaseHelper.instance.deleteOrderPlan(
+        order['id'] as int,
+      );
+
+      if (!mounted) return;
+
+      refreshOrders();
+      showMessage('Order plan deleted successfully!');
+    } catch (e) {
+      if (mounted) showMessage('Delete failed: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget costRow(
+      String label,
+      int amount, {
+        Color? color,
+      }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label),
+          Text(
+            formatPrice(amount),
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -108,12 +216,11 @@ class _OrderHistoryScreenState
                 width: double.infinity,
                 height: 48,
                 child: ElevatedButton.icon(
-                  onPressed: searchByDate,
+                  onPressed: busy ? null : searchByDate,
                   icon: const Icon(Icons.calendar_month),
                   label: const Text('Search by Date'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor:
-                    const Color(0xFFD5232C),
+                    backgroundColor: const Color(0xFFD5232C),
                     foregroundColor: Colors.white,
                   ),
                 ),
@@ -121,7 +228,7 @@ class _OrderHistoryScreenState
             ),
 
             TextButton(
-              onPressed: showAllOrders,
+              onPressed: busy ? null : showAllOrders,
               child: const Text('Show All Orders'),
             ),
 
@@ -136,6 +243,8 @@ class _OrderHistoryScreenState
                 ),
               ),
             ),
+
+            if (busy) const LinearProgressIndicator(),
 
             Expanded(
               child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -170,7 +279,9 @@ class _OrderHistoryScreenState
                               size: 70,
                               color: Colors.grey,
                             ),
+
                             const SizedBox(height: 12),
+
                             Text(
                               searchDate == null
                                   ? 'No saved order plans.'
@@ -194,29 +305,33 @@ class _OrderHistoryScreenState
                     itemBuilder: (context, index) {
                       final plan = plans[index];
 
-                      final items = List<Map<String, dynamic>>
-                          .from(plan['items'] as List);
+                      final items =
+                      List<Map<String, dynamic>>.from(
+                        plan['items'] as List,
+                      );
 
-                      final budget =
-                      plan['target_cost'] as int;
+                      final budget = plan['target_cost'] as int;
+                      final total = plan['total_cost'] as int;
 
-                      final total =
-                      plan['total_cost'] as int;
+                      final quantity = items.fold<int>(
+                        0,
+                            (sum, item) =>
+                        sum + (item['quantity'] as int),
+                      );
 
                       return Card(
                         color: Colors.white,
-                        margin: const EdgeInsets.only(
-                          bottom: 12,
-                        ),
+                        margin: const EdgeInsets.only(bottom: 12),
+
                         child: ExpansionTile(
                           key: ValueKey(
                             '${plan['id']}-${searchDate != null}',
                           ),
-                          initiallyExpanded:
-                          searchDate != null,
+
+                          initiallyExpanded: searchDate != null,
+
                           leading: const CircleAvatar(
-                            backgroundColor:
-                            Color(0xFFFFE5E5),
+                            backgroundColor: Color(0xFFFFE5E5),
                             child: Icon(
                               Icons.receipt_long,
                               color: Color(0xFFD5232C),
@@ -232,7 +347,7 @@ class _OrderHistoryScreenState
 
                           subtitle: Text(
                             'Total: ${formatPrice(total)}\n'
-                                '${items.length} food items',
+                                '$quantity food items',
                           ),
 
                           children: [
@@ -242,49 +357,13 @@ class _OrderHistoryScreenState
                               padding: const EdgeInsets.all(12),
                               child: Column(
                                 children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment
-                                        .spaceBetween,
-                                    children: [
-                                      const Text('Target Cost'),
-                                      Text(formatPrice(budget)),
-                                    ],
-                                  ),
+                                  costRow('Target Cost', budget),
+                                  costRow('Total Cost', total),
 
-                                  const SizedBox(height: 8),
-
-                                  Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment
-                                        .spaceBetween,
-                                    children: [
-                                      const Text('Total Cost'),
-                                      Text(formatPrice(total)),
-                                    ],
-                                  ),
-
-                                  const SizedBox(height: 8),
-
-                                  Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment
-                                        .spaceBetween,
-                                    children: [
-                                      const Text(
-                                        'Remaining Budget',
-                                      ),
-                                      Text(
-                                        formatPrice(
-                                          budget - total,
-                                        ),
-                                        style: const TextStyle(
-                                          color: Colors.green,
-                                          fontWeight:
-                                          FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
+                                  costRow(
+                                    'Remaining Budget',
+                                    budget - total,
+                                    color: Colors.green,
                                   ),
                                 ],
                               ),
@@ -297,32 +376,34 @@ class _OrderHistoryScreenState
                               child: Text(
                                 'Ordered Food Items',
                                 style: TextStyle(
-                                  fontWeight: FontWeight.bold,
                                   fontSize: 16,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
                             ),
 
                             ...items.map((item) {
-                              final quantity =
+                              final itemQuantity =
                               item['quantity'] as int;
 
-                              final price =
-                              item['price'] as int;
+                              final price = item['price'] as int;
 
                               return ListTile(
                                 leading: const Icon(
                                   Icons.restaurant,
                                   color: Color(0xFFD5232C),
                                 ),
+
                                 title: Text(
                                   item['food_name'] as String,
                                 ),
+
                                 subtitle: Text(
-                                  'Quantity: $quantity',
+                                  'Quantity: $itemQuantity',
                                 ),
+
                                 trailing: Text(
-                                  formatPrice(price * quantity),
+                                  formatPrice(price * itemQuantity),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -330,7 +411,41 @@ class _OrderHistoryScreenState
                               );
                             }),
 
-                            const SizedBox(height: 8),
+                            const Divider(),
+
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 12,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () => editOrder(plan),
+                                    icon: const Icon(Icons.edit),
+                                    label: const Text('Edit Order'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.blue,
+                                    ),
+                                  ),
+
+                                  ElevatedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () => deleteOrder(plan),
+                                    icon: const Icon(Icons.delete),
+                                    label: const Text('Delete Order'),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor:
+                                      const Color(0xFFD5232C),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       );

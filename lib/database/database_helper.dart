@@ -4,12 +4,10 @@ import 'package:path/path.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
-
   static Database? _database;
 
   DatabaseHelper._init();
 
-  // Opens the existing SQLite database.
   Future<Database> get database async {
     if (_database != null) return _database!;
 
@@ -19,10 +17,9 @@ class DatabaseHelper {
 
   Future<Database> _initDB(String fileName) async {
     final dbPath = await getDatabasesPath();
-    final path = join(dbPath, fileName);
 
     return await openDatabase(
-      path,
+      join(dbPath, fileName),
       version: 1,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
@@ -31,7 +28,7 @@ class DatabaseHelper {
     );
   }
 
-  // Creates the database tables on first launch.
+  // Creates the database tables on the first launch.
   Future<void> _createDB(Database db, int version) async {
     await db.execute('''
       CREATE TABLE food_items (
@@ -67,7 +64,7 @@ class DatabaseHelper {
     await _seedFoodItems(db);
   }
 
-  // Inserts the initial 20 food items.
+  // Populates the database with the original 20 menu items.
   Future<void> _seedFoodItems(Database db) async {
     final items = [
       {'name': 'BBQ Chicken Bowl', 'price': 1499, 'category': 'Bowls'},
@@ -101,34 +98,124 @@ class DatabaseHelper {
     await batch.commit(noResult: true);
   }
 
-  // Retrieves all available food items.
+  // Retrieves all food items.
   Future<List<Map<String, dynamic>>> getFoodItems() async {
     final db = await database;
+    return await db.query('food_items', orderBy: 'id ASC');
+  }
 
-    return await db.query(
+  // Adds a new food item.
+  Future<int> addFoodItem({
+    required String name,
+    required int price,
+    required String category,
+  }) async {
+    if (name.trim().isEmpty ||
+        category.trim().isEmpty ||
+        price < 0) {
+      throw ArgumentError('Invalid food item.');
+    }
+
+    final db = await database;
+
+    return await db.insert('food_items', {
+      'name': name.trim(),
+      'price': price,
+      'category': category.trim(),
+    });
+  }
+
+  // Updates an existing food item.
+  Future<int> updateFoodItem({
+    required int id,
+    required String name,
+    required int price,
+    required String category,
+  }) async {
+    if (name.trim().isEmpty ||
+        category.trim().isEmpty ||
+        price < 0) {
+      throw ArgumentError('Invalid food item.');
+    }
+
+    final db = await database;
+
+    return await db.update(
       'food_items',
-      orderBy: 'id ASC',
+      {
+        'name': name.trim(),
+        'price': price,
+        'category': category.trim(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
     );
   }
 
-  // Saves an order plan and its selected items.
+  // Deletes a food item from the menu.
+  Future<int> deleteFoodItem(int id) async {
+    final db = await database;
+
+    return await db.delete(
+      'food_items',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  // Calculates and validates the order total.
+  int _validateOrder(
+      int targetCost,
+      List<Map<String, dynamic>> items,
+      ) {
+    if (items.isEmpty || targetCost <= 0) {
+      throw ArgumentError('Invalid order plan.');
+    }
+
+    int totalCost = 0;
+
+    for (final item in items) {
+      final price = item['price'] as int;
+      final quantity = (item['quantity'] ?? 1) as int;
+
+      if (price < 0 || quantity <= 0) {
+        throw ArgumentError('Invalid order item.');
+      }
+
+      totalCost += price * quantity;
+    }
+
+    if (totalCost > targetCost) {
+      throw ArgumentError('Order exceeds the target cost.');
+    }
+
+    return totalCost;
+  }
+
+  // Inserts all food items belonging to an order.
+  Future<void> _insertOrderItems(
+      Transaction txn,
+      int orderId,
+      List<Map<String, dynamic>> items,
+      ) async {
+    for (final item in items) {
+      await txn.insert('order_items', {
+        'order_id': orderId,
+        'food_name': item['name'],
+        'price': item['price'],
+        'quantity': item['quantity'] ?? 1,
+      });
+    }
+  }
+
+  // Saves a new order using a database transaction.
   Future<bool> saveOrderPlan({
     required String orderDate,
     required int targetCost,
     required List<Map<String, dynamic>> items,
   }) async {
+    final totalCost = _validateOrder(targetCost, items);
     final db = await database;
-
-    final totalCost = items.fold<int>(
-      0,
-          (sum, item) => sum + (item['price'] as int),
-    );
-
-    if (items.isEmpty ||
-        targetCost <= 0 ||
-        totalCost > targetCost) {
-      throw ArgumentError('Invalid order plan.');
-    }
 
     return await db.transaction((txn) async {
       final existing = await txn.query(
@@ -137,36 +224,21 @@ class DatabaseHelper {
         whereArgs: [orderDate],
       );
 
-      if (existing.isNotEmpty) {
-        return false;
-      }
+      if (existing.isNotEmpty) return false;
 
-      final orderId = await txn.insert(
-        'order_plans',
-        {
-          'order_date': orderDate,
-          'target_cost': targetCost,
-          'total_cost': totalCost,
-        },
-      );
+      final orderId = await txn.insert('order_plans', {
+        'order_date': orderDate,
+        'target_cost': targetCost,
+        'total_cost': totalCost,
+      });
 
-      for (final item in items) {
-        await txn.insert(
-          'order_items',
-          {
-            'order_id': orderId,
-            'food_name': item['name'],
-            'price': item['price'],
-            'quantity': 1,
-          },
-        );
-      }
+      await _insertOrderItems(txn, orderId, items);
 
       return true;
     });
   }
 
-  // Retrieves all orders or searches for orders by date.
+  // Retrieves all orders or searches by a particular date.
   Future<List<Map<String, dynamic>>> getOrderPlans({
     String? orderDate,
   }) async {
@@ -198,5 +270,62 @@ class DatabaseHelper {
 
       return results;
     });
+  }
+
+  // Updates an existing order and replaces its selected items.
+  Future<bool> updateOrderPlan({
+    required int id,
+    required String orderDate,
+    required int targetCost,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    final totalCost = _validateOrder(targetCost, items);
+    final db = await database;
+
+    return await db.transaction((txn) async {
+      final existing = await txn.query(
+        'order_plans',
+        where: 'order_date = ? AND id != ?',
+        whereArgs: [orderDate, id],
+      );
+
+      if (existing.isNotEmpty) return false;
+
+      final updated = await txn.update(
+        'order_plans',
+        {
+          'order_date': orderDate,
+          'target_cost': targetCost,
+          'total_cost': totalCost,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+      if (updated == 0) {
+        throw StateError('Order plan not found.');
+      }
+
+      await txn.delete(
+        'order_items',
+        where: 'order_id = ?',
+        whereArgs: [id],
+      );
+
+      await _insertOrderItems(txn, id, items);
+
+      return true;
+    });
+  }
+
+  // Deletes an order and its associated food items.
+  Future<int> deleteOrderPlan(int id) async {
+    final db = await database;
+
+    return await db.delete(
+      'order_plans',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 }

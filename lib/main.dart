@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'database/database_helper.dart';
 import 'order_history.dart';
+import 'manage_menu.dart';
 
 void main() {
   runApp(const MyApp());
@@ -61,19 +62,16 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  // Converts integer cents into a dollar amount.
   String formatPrice(int price) {
     return '\$${(price / 100).toStringAsFixed(2)}';
   }
 
-  // Formats the selected date.
   String formatDate(DateTime date) {
     return '${date.year}-'
         '${date.month.toString().padLeft(2, '0')}-'
         '${date.day.toString().padLeft(2, '0')}';
   }
 
-  // Displays feedback to the user.
   void showMessage(String message) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
@@ -82,7 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Validates and applies the daily spending limit.
+  // Validates and applies the daily budget.
   void setBudget() {
     if (isSaving) return;
 
@@ -94,13 +92,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final parts = input.split('.');
-    final dollars = int.parse(parts[0]);
 
-    final cents = parts.length == 2
-        ? int.parse(parts[1].padRight(2, '0'))
-        : 0;
-
-    final newBudget = dollars * 100 + cents;
+    final newBudget = int.parse(parts[0]) * 100 +
+        (parts.length == 2
+            ? int.parse(parts[1].padRight(2, '0'))
+            : 0);
 
     if (newBudget <= 0) {
       showMessage('Target cost must be greater than zero.');
@@ -123,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
     showMessage('Daily budget updated successfully.');
   }
 
-  // Opens the calendar for selecting an order date.
+  // Allows the user to select an order date.
   Future<void> selectDate() async {
     if (isSaving) return;
 
@@ -134,16 +130,14 @@ class _HomeScreenState extends State<HomeScreen> {
       lastDate: DateTime(2100),
     );
 
-    if (!mounted) return;
+    if (!mounted || picked == null || isSaving) return;
 
-    if (picked != null && !isSaving) {
-      setState(() {
-        selectedDate = picked;
-      });
-    }
+    setState(() {
+      selectedDate = picked;
+    });
   }
 
-  // Selects or removes food while enforcing the budget.
+  // Selects or deselects a food item.
   void toggleFoodItem(Map<String, dynamic> item) {
     if (isSaving) return;
 
@@ -155,6 +149,7 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedItems.remove(id);
         totalCost -= price;
       });
+
       return;
     }
 
@@ -174,7 +169,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // Validates and saves the current order plan.
+  // Saves the current order into SQLite.
   Future<void> saveOrder() async {
     if (isSaving) return;
 
@@ -195,9 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     FocusScope.of(context).unfocus();
 
-    setState(() {
-      isSaving = true;
-    });
+    setState(() => isSaving = true);
 
     try {
       final saved = await DatabaseHelper.instance.saveOrderPlan(
@@ -216,15 +209,9 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
-
-      showMessage('Failed to save order: $e');
+      if (mounted) showMessage('Failed to save order: $e');
     } finally {
-      if (mounted) {
-        setState(() {
-          isSaving = false;
-        });
-      }
+      if (mounted) setState(() => isSaving = false);
     }
   }
 
@@ -240,7 +227,36 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Returns an icon for each food category.
+  // Opens menu management and reloads the updated menu.
+  Future<void> openManageMenu() async {
+    FocusScope.of(context).unfocus();
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ManageMenuScreen(),
+      ),
+    );
+
+    if (!mounted) return;
+
+    final hadSelection = selectedItems.isNotEmpty;
+
+    setState(() {
+      foodItems = DatabaseHelper.instance.getFoodItems();
+
+      // Clears old selections to prevent outdated prices.
+      selectedItems.clear();
+      totalCost = 0;
+    });
+
+    if (hadSelection) {
+      showMessage(
+        'Menu refreshed. Please select your food items again.',
+      );
+    }
+  }
+
   IconData getCategoryIcon(String category) {
     switch (category) {
       case 'Bowls':
@@ -256,6 +272,38 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Widget costRow(
+      String label,
+      int amount, {
+        Color? color,
+        bool bold = false,
+      }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontWeight:
+              bold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+
+          Text(
+            formatPrice(amount),
+            style: TextStyle(
+              color: color,
+              fontWeight:
+              bold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final remainingBudget = targetCost - totalCost;
@@ -264,19 +312,28 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
+
         title: const Text(
           'POULET ROUGE',
           style: TextStyle(
+            fontSize: 18,
             fontWeight: FontWeight.bold,
-            letterSpacing: 2,
+            letterSpacing: 1,
           ),
         ),
+
         centerTitle: true,
 
         actions: [
           IconButton(
-            icon: const Icon(Icons.history),
+            tooltip: 'Manage Menu',
+            icon: const Icon(Icons.restaurant_menu),
+            onPressed: isSaving ? null : openManageMenu,
+          ),
+
+          IconButton(
             tooltip: 'Order History',
+            icon: const Icon(Icons.history),
             onPressed: isSaving ? null : openOrderHistory,
           ),
         ],
@@ -335,7 +392,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 12),
 
-            // Daily budget input.
             Row(
               children: [
                 Expanded(
@@ -369,7 +425,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 12),
 
-            // Date selection.
             Card(
               color: Colors.white,
               child: ListTile(
@@ -386,58 +441,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 6),
 
-            // Displays the budget and selected total.
             Card(
               color: Colors.white,
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
                   children: [
-                    Row(
-                      mainAxisAlignment:
-                      MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Target Cost'),
-                        Text(formatPrice(targetCost)),
-                      ],
-                    ),
+                    costRow('Target Cost', targetCost),
 
-                    const SizedBox(height: 6),
-
-                    Row(
-                      mainAxisAlignment:
-                      MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Total Cost'),
-                        Text(
-                          formatPrice(totalCost),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
+                    costRow(
+                      'Total Cost',
+                      totalCost,
+                      bold: true,
                     ),
 
                     const Divider(),
 
-                    Row(
-                      mainAxisAlignment:
-                      MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Remaining Budget',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          formatPrice(remainingBudget),
-                          style: const TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
+                    costRow(
+                      'Remaining Budget',
+                      remainingBudget,
+                      color: Colors.green,
+                      bold: true,
                     ),
 
                     const SizedBox(height: 8),
@@ -457,8 +481,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 12),
 
             Row(
-              mainAxisAlignment:
-              MainAxisAlignment.spaceBetween,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
                   'Our Menu',
@@ -467,13 +490,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
+
                 Text('${selectedItems.length} selected'),
               ],
             ),
 
             const SizedBox(height: 8),
 
-            // Loads menu items from SQLite.
             FutureBuilder<List<Map<String, dynamic>>>(
               future: foodItems,
               builder: (context, snapshot) {
@@ -543,13 +566,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
                         trailing: Checkbox(
                           value: isSelected,
-                          activeColor:
-                          const Color(0xFFD5232C),
+                          activeColor: const Color(0xFFD5232C),
                           onChanged: isSaving
                               ? null
-                              : (_) {
-                            toggleFoodItem(item);
-                          },
+                              : (_) => toggleFoodItem(item),
                         ),
                       ),
                     );
